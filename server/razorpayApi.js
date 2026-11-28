@@ -2,12 +2,12 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { menuItems } from '../src/menuData.js'
 
-const MAX_BODY_BYTES = 16 * 1024
+export const MAX_BODY_BYTES = 16 * 1024
 const DELIVERY_FEE_PAISE = 3000
 const FREE_DELIVERY_THRESHOLD_PAISE = 49900
 const menuPrices = new Map(menuItems.map((item) => [item.id, item.price]))
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(status, message) {
     super(message)
     this.status = status
@@ -76,7 +76,7 @@ const getCredentials = (env) => {
   const keySecret = env.RAZORPAY_KEY_SECRET
 
   if (!keyId || !keySecret) {
-    throw new ApiError(503, 'Razorpay test keys are not configured. Add them to Practice/.env.local.')
+    throw new ApiError(503, 'Razorpay test keys are not configured for this server.')
   }
   if (!keyId.startsWith('rzp_test_')) {
     throw new ApiError(503, 'This demo accepts Razorpay test keys only. Live payments are disabled.')
@@ -106,8 +106,7 @@ const razorpayRequest = async (path, credentials, options = {}) => {
   return result
 }
 
-const createOrder = async (request, response, env) => {
-  const body = await readJson(request)
+export const createRazorpayOrder = async (body, env) => {
   const amount = totalForOrder(body.items, body.fulfillmentType)
   const credentials = getCredentials(env)
   const order = await razorpayRequest('/orders', credentials, {
@@ -122,11 +121,10 @@ const createOrder = async (request, response, env) => {
   if (!order.id || order.amount !== amount || order.currency !== 'INR') {
     throw new ApiError(502, 'Razorpay returned an unexpected test order.')
   }
-  json(response, 200, { keyId: credentials.keyId, orderId: order.id, amount, currency: 'INR' })
+  return { keyId: credentials.keyId, orderId: order.id, amount, currency: 'INR' }
 }
 
-const verifyPayment = async (request, response, env) => {
-  const body = await readJson(request)
+export const verifyRazorpayPayment = async (body, env) => {
   const { orderId, paymentId, signature } = body
   if (
     typeof orderId !== 'string' ||
@@ -168,7 +166,7 @@ const verifyPayment = async (request, response, env) => {
     throw new ApiError(402, 'Razorpay has not confirmed a captured payment for this bill.')
   }
 
-  json(response, 200, { paid: true, paymentId, amount: expectedAmount })
+  return { paid: true, paymentId, amount: expectedAmount }
 }
 
 export const razorpayApi = (env) => ({
@@ -179,9 +177,9 @@ export const razorpayApi = (env) => ({
       if (!path.startsWith('/api/razorpay/')) return next()
 
       const handler = path === '/api/razorpay/order'
-        ? createOrder
+        ? createRazorpayOrder
         : path === '/api/razorpay/verify'
-          ? verifyPayment
+          ? verifyRazorpayPayment
           : null
       if (!handler) return json(response, 404, { error: 'Razorpay API route not found.' })
       if (request.method !== 'POST') {
@@ -189,14 +187,17 @@ export const razorpayApi = (env) => ({
         return json(response, 405, { error: 'Use POST for this Razorpay API route.' })
       }
 
-      void handler(request, response, env).catch((error) => {
-        if (error instanceof ApiError) {
-          json(response, error.status, { error: error.message })
-          return
-        }
-        console.error('Razorpay test API request failed:', error)
-        json(response, 502, { error: 'Razorpay test payment could not be completed.' })
-      })
+      void readJson(request)
+        .then((body) => handler(body, env))
+        .then((body) => json(response, 200, body))
+        .catch((error) => {
+          if (error instanceof ApiError) {
+            json(response, error.status, { error: error.message })
+            return
+          }
+          console.error('Razorpay test API request failed:', error)
+          json(response, 502, { error: 'Razorpay test payment could not be completed.' })
+        })
     })
   },
 })

@@ -228,6 +228,16 @@ const loadRazorpayCheckout = () =>
 const loadRazorpayUpiIntent = () =>
   loadRazorpayLibrary('upiIntent', 'https://checkout.razorpay.com/v1/razorpay.js')
 
+const parseApiResponse = async (response) => {
+  try {
+    const body = await response.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error()
+    return body
+  } catch {
+    throw new Error(`Payment service returned an invalid response (HTTP ${response.status}).`)
+  }
+}
+
 function App() {
   const [activeCategory, setActiveCategory] = useState('All')
   const [search, setSearch] = useState('')
@@ -478,7 +488,7 @@ function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items, fulfillmentType: orderType }),
       })
-      const order = await orderResponse.json()
+      const order = await parseApiResponse(orderResponse)
       if (!orderResponse.ok) throw new Error(order.error || 'Could not create a Razorpay test order.')
 
       const finishPayment = async (payment) => {
@@ -494,7 +504,7 @@ function App() {
               fulfillmentType: orderType,
             }),
           })
-          const verification = await verifyResponse.json()
+          const verification = await parseApiResponse(verifyResponse)
           if (!verifyResponse.ok || !verification.paid || verification.amount !== order.amount) {
             throw new Error(verification.error || 'Razorpay could not verify this payment.')
           }
